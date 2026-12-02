@@ -1,0 +1,26 @@
+name: Upstream indoor exploration
+on:
+  push:
+    branches: [p9-upstream-explore-20261202]
+    paths: ['field/upstream-explore/**', '.github/workflows/upstream-explore.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm64-smoke:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - name: Load pinned public P9 image
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/p9.tar.zst"
+          curl -fLS --retry 3 -o "$archive" 'https://huggingface.co/datasets/sssssssssssssssy/go2-p9-arm64/resolve/e82a5abfb857cf131c6ea6a6430b1e9d19d2e860/releases/p9-explore-20261112/go2-p9-explore-arm64-20261112.tar.zst'
+          echo "61fd795eef840ee615d5eade69dfbd28d3b372bd39af211ad5f87ad2532ed989  $archive" | sha256sum -c -
+          zstd -dc "$archive" | docker load
+          rm "$archive"
+          docker tag sha256:e23930da3bf9a534b004a933a6e11f4466b1e4718a7e49a1b635a608dd56d18a p9-upstream-base:ci
+      - name: Build and run isolated ROS graph
+        run: docker build --network none --progress=plain --build-arg BASE_IMAGE=p9-upstream-base:ci field/upstream-explore
