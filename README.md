@@ -2,7 +2,7 @@
 
 English | [中文说明](docs/README.zh-CN.md)
 
-**Autonomous field missions.** Run `./mission far targets.csv` for ordered marker-frame CSV destinations or `./mission explore` for indoor TARE. Both commands start motion once ready. [Robot setup, competition entry and coordinate frames](field/mission/README.md).
+**Autonomous field missions.** Run `./mission far targets.csv` to visit the marker-frame CSV destinations in order and perform a verified Sit, two-second hold and RiseSit at each one or `./mission explore` for indoor TARE. Both commands start motion once ready. [Robot setup, competition entry and coordinate frames](field/mission/README.md).
 
 **Caffeine field entry, 2026-12-02:** [Full FAR point-goal test procedure and commands](field/point-nav/README.md). On the existing robot deployment, `field/point-nav/plan live --planner far --speed 0.5 --yaw 1.0` selects FAR and applies one speed profile across planning and the separately enabled motion bridge. Explicit `--speed 0.8` is available for comparison. This branch preserves the original P9/TARE entries and calibration; software checks are not a new real-robot navigation acceptance test.
 

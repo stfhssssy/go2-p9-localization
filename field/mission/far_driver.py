@@ -8,8 +8,11 @@ import signal
 import time
 
 import rclpy
+from rclpy.qos import qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
-from unitree_api.msg import Request
+from unitree_api.msg import Request, Response
+from unitree_go.msg import SportModeState
+from posture import HOLD_SECONDS, STAND_SETTLE_SECONDS, ACTION_TIMEOUT, SIT, RISE_SIT, Posture, SportSample
 from go2_p9_navigation.guard_node import GuardNode, stamp_ns
 from route import map_point
 
@@ -31,13 +34,24 @@ class CsvDriver(GuardNode):
         self.position_checkpoint = None
         self.terminal = None
         self.completed = []
+        self.posture = Posture()
+        self.pending_request = None
+        self.report = None
+        self.next_goal_deadline = None
+        self.create_subscription(SportModeState, '/lf/sportmodestate', self.sport_feedback, qos_profile_sensor_data)
+        self.create_subscription(Response, '/api/sport/response', self.sport_response, qos_profile_sensor_data)
         self.sport = self.create_publisher(Request, '/api/sport/request', 1)
         self.record('waiting', 'Waiting for P9 and FAR')
 
     def record(self, state, reason):
         data = dict(state=state, reason=reason, marker_start=self.route['marker_start'],
-                    p9_start=self.anchor, targets_camera_init=self.goals, reached=self.completed,
+                    p9_start=self.anchor, targets_camera_init=self.goals, reached=self.completed, report_in_progress=self.report,
                     active_row=self.index+1 if self.index<len(self.route['points']) else None)
+        state_sample = self.posture.latest
+        if state_sample is not None:
+            data['sport_feedback'] = dict(mode=state_sample.mode, height_m=state_sample.height,
+                                          pitch_rad=state_sample.pitch, speed_m_s=state_sample.speed,
+                                          angular_speed_rad_s=state_sample.angular_speed)
         result = self.output / 'mission.json'
         result.parent.mkdir(parents=True, exist_ok=True)
         tmp = result.with_suffix('.tmp')
@@ -70,12 +84,58 @@ class CsvDriver(GuardNode):
 
     def publish(self, v):
         super().publish(v)
+        self.send_sport(1008 if any(v) else 1003,
+                        json.dumps(dict(zip(('x','y','z'), v)), allow_nan=False) if any(v) else '{}')
+
+    def send_sport(self, api, parameter='{}'):
         req = Request()
         req.header.identity.id = time.time_ns()
-        req.header.identity.api_id = 1008 if any(v) else 1003
-        req.header.policy.noreply = True
-        req.parameter = json.dumps(dict(zip(('x','y','z'), v)), allow_nan=False) if any(v) else '{}'
+        req.header.identity.api_id = api
+        req.header.policy.noreply = api not in (SIT, RISE_SIT)
+        req.parameter = parameter
         self.sport.publish(req)
+        return (api, req.header.identity.id)
+
+    def sport_feedback(self, msg):
+        gyro = math.hypot(*msg.imu_state.gyroscope)
+        omega = max(gyro, abs(msg.yaw_speed)) if math.isfinite(msg.yaw_speed) else math.nan
+        self.posture.observe(SportSample(stamp_ns(msg.stamp), time.monotonic(), msg.mode, msg.body_height,
+                                         msg.imu_state.rpy[1], math.hypot(*msg.velocity), omega, msg.error_code))
+
+    def sport_response(self, msg):
+        ident = msg.header.identity
+        if self.pending_request == (ident.api_id, ident.id) and msg.header.status.code:
+            self.finish('failed', f'Sport API {ident.api_id} rejected with code {msg.header.status.code}')
+
+    def start_posture(self, action, now):
+        self.posture.begin(action, now)
+        self.pending_request = self.send_sport(action)
+        self.record('sitting' if action == SIT else 'rising', f'Row {self.index+1}: sent Sport API {action}')
+
+    def posture_tick(self, now):
+        posture = self.posture
+        if now >= posture.deadline:
+            self.finish('failed', f'Row {self.index+1}: timed out confirming Sport API {posture.phase}, mode {posture.latest.mode}')
+            return
+        elapsed = posture.stable_seconds()
+        if posture.phase == SIT:
+            if elapsed >= HOLD_SECONDS:
+                self.report.update(seated_hold_sec=elapsed, seated_body_xy=self.core.pose[:2])
+                self.start_posture(RISE_SIT, now)
+        elif elapsed >= STAND_SETTLE_SECONDS:
+            self.report['standing_confirmed'] = True
+            self.completed.append(self.report)
+            self.report = None
+            posture.phase = None
+            self.pending_request = None
+            self.index += 1
+            self.active_point = False
+            self.inside_since = None
+            self.next_goal_deadline = now + 20.
+            if self.index == len(self.goals):
+                self.finish('completed', 'Reported at all CSV destinations and confirmed standing')
+            else:
+                self.record('standing', 'Ready for the next CSV destination')
 
     def tick(self):
         self.refresh_clock()
@@ -86,11 +146,14 @@ class CsvDriver(GuardNode):
         if not self.route['points']:
             self.finish('completed', 'CSV contains zero destinations')
             return
+        if self.posture.fault:
+            self.finish('failed', self.posture.fault)
+            return
         if self.anchor is None:
             if now-self.started > 90:
-                self.finish('failed', 'Startup timeout waiting for P9, terrain, FAR or Sport subscriber')
+                self.finish('failed', 'Startup timeout waiting for P9, terrain, FAR or standing Sport feedback')
                 return
-            if (self.yaw is None or not core.planning_ready(now) or
+            if (not self.posture.standing_still(now) or self.yaw is None or not core.planning_ready(now) or
                     not self.goal_pub.get_subscription_count() or not self.sport.get_subscription_count()):
                 return
             self.anchor = (*core.pose[:2], self.yaw)
@@ -99,8 +162,19 @@ class CsvDriver(GuardNode):
         if not core.localized(now) or core.clock_reset_latched or not self.sport.get_subscription_count():
             self.finish('failed', 'Lost localization, clock or Sport subscriber')
             return
+        if not self.posture.fresh(now):
+            self.finish('failed', 'Sport posture feedback stopped advancing')
+            return
+        if self.posture.phase is not None:
+            self.posture_tick(now)
+            return
         target = self.goals[self.index]
         if not self.active_point:
+            if self.next_goal_deadline is not None and not core.planning_ready(now):
+                if now >= self.next_goal_deadline:
+                    self.finish('failed', 'FAR inputs did not recover after rising')
+                return
+            self.next_goal_deadline = None
             ok, reason = core.request_goal(core.world_frame, target, now)
             if not ok:
                 self.finish('failed', reason)
@@ -115,18 +189,20 @@ class CsvDriver(GuardNode):
             self.finish('failed', core.route_fault or core.reason)
             return
         if distance <= core.cfg.goal_reached_distance_m:
-            self.publish((0., 0., 0.))
             if self.inside_since is None:
                 self.inside_since = (now, core.stamps['odom'])
-            if now-self.inside_since[0] >= .35 and core.stamps['odom'] > self.inside_since[1]:
-                self.completed.append(dict(row=self.index+1, marker_xy=self.route['points'][self.index],
-                                           body_xy=core.pose[:2], distance_m=distance))
-                core.stop('CSV point reached')
-                self.index += 1
-                self.active_point = False
-                self.inside_since = None
-                if self.index == len(self.goals):
-                    self.finish('completed', 'Reached all CSV destinations')
+            if now-self.inside_since[0] > ACTION_TIMEOUT:
+                self.finish('failed', 'Timed out waiting for a stationary standing pose before Sit')
+            elif (now-self.inside_since[0] >= .35 and core.stamps['odom'] > self.inside_since[1]
+                  and self.posture.standing_still(now)):
+                self.report = dict(row=self.index+1, marker_xy=self.route['points'][self.index],
+                                   body_xy=core.pose[:2], distance_m=distance,
+                                   standing_height_m=self.posture.latest.height,
+                                   standing_pitch_rad=self.posture.latest.pitch)
+                core.stop('CSV point reached; withholding gait commands through Sit and RiseSit')
+                self.start_posture(SIT, now)
+            else:
+                self.publish((0., 0., 0.))
             return
         self.inside_since = None
         if core.goal is None:
