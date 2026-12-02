@@ -27,7 +27,7 @@ fi
 
 ### 2. 从 GitHub 获取入口
 
-在已获得本私有仓库访问权限的 Git 环境中：
+从 GitHub 拉取此分支：
 
 ```bash
 git clone --single-branch --branch p9-point-field-20261202 \
@@ -42,7 +42,7 @@ git clone --single-branch --branch p9-point-field-20261202 \
 git -C "$HOME/p9-point-field-code" pull --ff-only
 ```
 
-SSH 到机器人的密钥和 GitHub 私有仓库权限是两件事。如果机器人没有 GitHub 凭证，可以在已登录 GitHub 的 Mac 上执行上述 clone，再从 **Mac** 传输整个 checkout（使用独立新目录，避免覆盖正在运行的版本）：
+GitHub 拉取和向仓库推送是两件事；机器人只需读取代码，不必配置写入凭证。若机器人访问 GitHub 不方便，可以在 Mac 上执行上述 clone，再从 **Mac** 传输整个 checkout（使用独立新目录，避免覆盖正在运行的版本）：
 
 ```bash
 scp -r "$HOME/p9-point-field-code" jjbond@caffeine:/home/jjbond/
