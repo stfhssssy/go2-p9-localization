@@ -2,11 +2,13 @@
 
 English | [中文说明](docs/README.zh-CN.md)
 
+**Autonomous field missions.** Run `./mission far targets.csv` for ordered marker-frame CSV destinations or `./mission explore` for indoor TARE. Both commands start motion once ready. [Robot setup, competition entry and coordinate frames](field/mission/README.md).
+
 **Caffeine field entry, 2026-12-02:** [Full FAR point-goal test procedure and commands](field/point-nav/README.md). On the existing robot deployment, `field/point-nav/plan live --planner far --speed 0.5 --yaw 1.0` selects FAR and applies one speed profile across planning and the separately enabled motion bridge. Explicit `--speed 0.8` is available for comparison. This branch preserves the original P9/TARE entries and calibration; software checks are not a new real-robot navigation acceptance test.
 
 A ROS 2 Jazzy integration for **Go2 LiDAR + D435i IMU → Point-LIO localization → accumulated 3D mapping → FAR and local planning**. The navigation release adds calibrated parameter candidates and a separate `p9nav` entrypoint while retaining the original P9 configuration and `p9` entrypoint.
 
-**Status: experimental.** The planner has driven a robot model in Gazebo through goals selected in RViz. The latest complete goal test did not pass arrival validation, and input freshness issues remain. **The released `live` mode produces isolated velocity suggestions; it does not command the physical Go2.** A real-robot motion bridge and hardware validation are still required.
+**Status: experimental.** The planner has driven a robot model in Gazebo through goals selected in RViz. The latest complete goal test did not pass arrival validation, and input freshness issues remain. **The legacy `p9nav live` command produces isolated velocity suggestions.** The field mission commands above include their own Sport output and require field validation.
 
 ## Versions
 

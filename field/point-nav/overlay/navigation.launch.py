@@ -12,7 +12,7 @@ from go2_p9.configuration import load
 from go2_p9_navigation.configuration import load_navigation, share
 
 
-def setup(context):
+def setup(context, *, guard_program=None, localization_source=None):
     value=lambda n:LaunchConfiguration(n).perform(context)
     mode=value('mode');output=Path(value('output')).resolve();profile=Path(value('config')).resolve()
     bridge=value('sim_command_output')=='true'
@@ -25,7 +25,7 @@ def setup(context):
     if mode=='replay':
         command+=['--bag',value('bag'),'--rate',value('rate')]
         if value('exit_on_finish')=='true':command+=['--exit-on-finish']
-    localization=ExecuteProcess(cmd=command,output='screen')
+    localization=localization_source or ExecuteProcess(cmd=command,output='screen')
     nodes=[localization]
     isolate=[('/joy','/p9/navigation/joy_unused'),('/speed','/p9/navigation/speed_unused'),('/stop','/p9/navigation/stop_unused')]
     specs=[('terrain_analysis','terrainAnalysis','terrain_analysis',[]),
@@ -49,7 +49,9 @@ def setup(context):
     for package,executable,key,remaps in specs:
         n=Node(package=package,executable=executable,name='p9_'+key,parameters=[parameters[key]],remappings=isolate+remaps,output='screen')
         nodes.append(n);essential.append(n)
-    n=Node(package='go2_p9_navigation',executable='p9_navigation_guard',name='p9_navigation_guard',parameters=[dict(asdict(guard),use_sim_time=mode!='live',mode=mode,planner_mode=planner,sim_command_output=bridge,output=str(output))],output='screen')
+    guard_executable = ({'executable': guard_program} if guard_program else
+                        {'package': 'go2_p9_navigation', 'executable': 'p9_navigation_guard'})
+    n=Node(**guard_executable,name='p9_navigation_guard',parameters=[dict(asdict(guard),use_sim_time=mode!='live',mode=mode,planner_mode=planner,sim_command_output=bridge,output=str(output))],output='screen')
     nodes.append(n);essential.append(n)
     for n in essential:
         nodes.append(RegisterEventHandler(OnProcessExit(target_action=n,on_exit=[EmitEvent(event=Shutdown(reason='A required P9/navigation process exited'))])))

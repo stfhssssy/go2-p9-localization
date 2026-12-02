@@ -4,6 +4,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 name=p9-upstream-explore
 root=${P9_DEPLOY_ROOT:-$HOME/p9-explore}
 mode=${1:-live}
+kind=${P9_MISSION_KIND:-explore}
 case "$mode" in
   stop)
     exec 8>"$root/.upstream-start-stop.lock"
@@ -32,8 +33,18 @@ docker image inspect "$base" >/dev/null || { echo 'Load the existing P9 explorat
 base_tag="p9-upstream-base:${base:7:12}"
 docker tag "$base" "$base_tag"
 # The Docker cache also handles changed source on a subsequent git pull.
-echo 'Preparing the upstream exploration image. The first build compiles TARE and runs an isolated ROS test.' >&2
-image=$(docker build -q --network none --build-arg "BASE_IMAGE=$base_tag" "$here")
+case "$kind" in
+  explore)
+    echo 'Preparing TARE exploration (the first build compiles TARE).' >&2
+    image=$(docker build -q --network none --build-arg "BASE_IMAGE=$base_tag" "$here")
+    launch_file=/opt/p9-upstream/stack.launch.py ;;
+  far)
+    echo 'Preparing FAR CSV mission.' >&2
+    repo=$(cd "$here/../.." && pwd)
+    image=$(docker build -q --network none --build-arg "BASE_IMAGE=$base_tag" -f "$repo/field/mission/Dockerfile" "$repo")
+    launch_file=/opt/p9-mission/far.launch.py ;;
+  *) echo 'Unknown mission type.' >&2; exit 2 ;;
+esac
 if [[ "$mode" == build ]]; then echo "$image"; exit 0; fi
 check_cancel
 : "${SAR_ROBOT_IFACE:?Use the competition robot login shell}"
@@ -42,7 +53,7 @@ if docker ps --format '{{.Names}}' | grep -Ex 'p9-point-plan|p9-explore-live|p9-
    pgrep -f '^/[^ ]*/(pointlio_mapping|pathFollower|tare_planner_node)( |$)' >/dev/null; then
   echo 'Stop the existing navigation session first.' >&2; exit 1
 fi
-run="$root/runs/upstream-$(date -u +%Y%m%dT%H%M%S.%NZ)"
+run="$root/runs/upstream-${kind}-$(date -u +%Y%m%dT%H%M%S.%NZ)"
 mkdir -p "$run"
 camera_pid= container_id= log_pid=
 cleanup() {
@@ -64,18 +75,35 @@ fi
 export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp ROS_DOMAIN_ID=0 ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
 unset ROS_LOCALHOST_ONLY ROS_STATIC_PEERS
 export CYCLONEDDS_URI="<CycloneDDS><Domain><General><Interfaces><NetworkInterface name=\"$SAR_ROBOT_IFACE\"/></Interfaces></General></Domain></CycloneDDS>"
+if [[ "$kind" == far ]]; then
+  printf '%s\n' "${P9_ROUTE_JSON:?Missing parsed CSV}" > "$run/route.json"
+fi
+if [[ -n "${SAR_RUN:-}" ]]; then
+  [[ "$SAR_RUN" == 1 || "$SAR_RUN" == 2 ]] || { echo 'Invalid SAR_RUN' >&2; exit 2; }
+  go="$HOME/competition/go"
+  echo "Waiting for the competition go signal for run $SAR_RUN"
+  until [[ -f "$go" ]] && grep -qx "run=$SAR_RUN" "$go" && grep -Eq '^time=[0-9]+([.][0-9]+)?$' "$go"; do
+    check_cancel
+    sleep .1
+  done
+fi
 # Narrow mounts: a calibrated deployment read-only and this run writable.
 flock 8
 check_cancel
 container_id=$(docker create --name "$name" --init --network host --ipc host --stop-signal SIGINT \
   -e RMW_IMPLEMENTATION -e ROS_DOMAIN_ID -e ROS_AUTOMATIC_DISCOVERY_RANGE -e CYCLONEDDS_URI \
+  -e P9_ROUTE=/output/route.json -e P9_MISSION_OUTPUT=/output \
   -e P9_LIVE_CONFIG="$root/config/live.yaml" -e P9_MAP_OUTPUT=/output/map \
   -e ROS_LOG_DIR=/output/ros-logs -v "$root:$root:ro" -v "$run:/output" -v /opt/sar:/opt/sar:ro \
-  "$image" ros2 launch /opt/p9-upstream/stack.launch.py)
-echo "Starting autonomous indoor exploration. Run directory: $run"
+  "$image" ros2 launch "$launch_file")
+echo "Starting autonomous $kind. Run directory: $run"
 docker start "$container_id" >/dev/null
 flock -u 8
 docker logs -f "$container_id" & log_pid=$!
 wait "$log_pid" || true
 log_pid=
-exit "$(docker wait "$container_id")"
+code=$(docker wait "$container_id")
+if [[ "$kind" == far && "$code" == 0 ]]; then
+  python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["state"] != "completed")' "$run/mission.json"
+fi
+exit "$code"

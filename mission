@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repo=$(cd "$(dirname "$0")" && pwd)
+launcher="$repo/field/upstream-explore/explore"
+usage() { echo "Usage: $0 far [FILE.csv] [--start-pose X Y YAW_DEG] | explore | build | stop" >&2; exit 2; }
+case "${1:-}" in
+  far)
+    shift
+    csv="$HOME/competition/victim_location_estimates.csv"
+    if [[ $# -gt 0 && "$1" != --start-pose ]]; then csv=$1; shift; fi
+    if [[ $# -gt 0 ]]; then [[ $# -eq 4 && "$1" == --start-pose ]] || usage
+    elif [[ ${SAR_RUN:-} == 2 ]]; then
+      echo 'Run 2 needs --start-pose X Y YAW_DEG in the marker frame at this restart.' >&2; exit 2
+    fi
+    export P9_MISSION_KIND=far
+    P9_ROUTE_JSON=$(python3 "$repo/field/mission/route.py" "$csv" "$@")
+    export P9_ROUTE_JSON
+    exec "$launcher" live ;;
+  explore)
+    [[ $# == 1 ]] || usage
+    export P9_MISSION_KIND=explore
+    exec "$launcher" live ;;
+  build)
+    [[ $# == 1 ]] || usage
+    P9_MISSION_KIND=far "$launcher" build
+    P9_MISSION_KIND=explore exec "$launcher" build ;;
+  stop)
+    [[ $# == 1 ]] || usage
+    exec "$launcher" stop ;;
+  *) usage ;;
+esac
