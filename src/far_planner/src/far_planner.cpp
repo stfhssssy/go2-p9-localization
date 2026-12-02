@@ -273,6 +273,9 @@ void FARMaster::MainLoopCallBack() {
   }
 
   if (!is_graph_init_ && !nav_graph_.empty()) {
+    // An autonomous goal can arrive as soon as graph_ready is published,
+    // before the first idle planning tick has installed its odometry node.
+    graph_planner_.UpdateGraphTraverability(odom_node_ptr_, nullptr);
     is_graph_init_ = true;
     printf("\033[A"), printf("\033[A"), printf("\033[2K");
     std::cout<< "\033[1;32m V-Graph Initialized \033[0m\n" << std::endl;

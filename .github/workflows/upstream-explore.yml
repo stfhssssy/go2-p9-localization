@@ -2,12 +2,16 @@ name: P9 autonomous field missions
 on:
   push:
     branches: [p9-upstream-explore-20261202, p9-csv-far-explore-20261202]
-    paths: ['mission', 'field/mission/**', 'field/point-nav/**', 'field/upstream-explore/**', '.github/workflows/upstream-explore.yml']
+    paths: ['mission', 'field/mission/**', 'field/point-nav/**', 'src/far_planner/**', 'field/upstream-explore/**', '.github/workflows/upstream-explore.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   arm64-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        mission: [far, explore]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 55
     steps:
@@ -23,8 +27,10 @@ jobs:
           rm "$archive"
           docker tag sha256:e23930da3bf9a534b004a933a6e11f4466b1e4718a7e49a1b635a608dd56d18a p9-upstream-base:ci
       - name: Run CSV through FAR with a loopback Sport plant
+        if: matrix.mission == 'far'
         run: |
           docker build --network none --build-arg BASE_IMAGE=p9-upstream-base:ci -t p9-csv:ci -f field/mission/Dockerfile .
           docker run --rm --network none -v "$PWD/field/mission/smoke.py:/opt/p9-mission/smoke.py:ro" -v "$PWD/config/p9nav-live.yaml:/test/live.yaml:ro" p9-csv:ci python3 /opt/p9-mission/smoke.py
       - name: Build and run isolated TARE graph
+        if: matrix.mission == 'explore'
         run: docker build --network none --progress=plain --build-arg BASE_IMAGE=p9-upstream-base:ci field/upstream-explore
