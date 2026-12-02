@@ -1,0 +1,17 @@
+{
+  "base_release_commit": "637e59cd5d4d97858a700e39ba54c7f496fe016b",
+  "point_overlay_source": "Read-only snapshot of caffeine point-navigation deployment, 2026-11-13",
+  "original_snapshot_sha256": {
+    "overlay/guard_node.py": "fdd8321b2b0fcb5c0919f1948b5474f1b65183460e228c12b3c25176385540bf",
+    "overlay/attended_contract.py": "ce700a1aaaaaab651f25ef87a1e2841f66d6ae228935be1e6467d280b1f330fb",
+    "overlay/guard_core.py": "e60171129ba46305a07532360572ded7601e685fc7126064fc5d9b543f2db1a5",
+    "overlay/terrain_filter.py": "d5019ee9216e65fa9469238bac07010a4ee037d0ab04a185f9ce59bdea3b1bae",
+    "overlay/cli.py": "bcd6a68e27a17d6961dd8fc9509eb8f67e12e973346a5ee1d41e14083b1c7053",
+    "overlay/navigation.launch.py": "1091f12d6e212d36ed3024e68b050313e1570cb157ff46aba1210fd7418aba78",
+    "control/navigation_control_core.py": "eaf86ae572aca98d27418f0afb99b9d7155694268f9417c018c8c3dd628cc63f",
+    "control/p9nav_control.py": "e75d8861d867618c7498e0a77839d7092de74e9766de47745df557d0d22e7c23",
+    "control/control_core.py": "69739addd86ab7ac34e0fafbd3b576a19a73fa6c651c13dc7d5fb0a8ea3f8797",
+    "control/control_cleanup.py": "dc28be4b182494567df8243e04fcfadae913c2324c14f12f74cfcda9a7faf65a"
+  },
+  "limits": "Historical fixes and protocol tests do not establish that the FAR shifted-goal or mapping-pair outage is solved on current hardware."
+}
