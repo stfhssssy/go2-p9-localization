@@ -99,8 +99,9 @@ class CsvDriver(GuardNode):
     def sport_feedback(self, msg):
         gyro = math.hypot(*msg.imu_state.gyroscope)
         omega = max(gyro, abs(msg.yaw_speed)) if math.isfinite(msg.yaw_speed) else math.nan
-        self.posture.observe(SportSample(stamp_ns(msg.stamp), time.monotonic(), msg.mode, msg.body_height,
-                                         msg.imu_state.rpy[1], math.hypot(*msg.velocity), omega, msg.error_code))
+        self.posture.observe(SportSample(stamp_ns(msg.stamp), time.monotonic(), int(msg.mode), float(msg.body_height),
+                                         float(msg.imu_state.rpy[1]), math.hypot(*msg.velocity), omega,
+                                         int(msg.error_code)))
 
     def sport_response(self, msg):
         ident = msg.header.identity
