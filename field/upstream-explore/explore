@@ -2,12 +2,29 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 name=p9-upstream-explore
-case "${1:-live}" in
-  stop) exec docker stop --signal SIGINT --time 20 "$name" ;;
-  build|live) ;;
+root=${P9_DEPLOY_ROOT:-$HOME/p9-explore}
+mode=${1:-live}
+case "$mode" in
+  stop)
+    exec 8>"$root/.upstream-start-stop.lock"
+    flock 8
+    touch "$root/.upstream-cancel"
+    if docker container inspect "$name" >/dev/null 2>&1; then
+      docker stop --signal SIGINT --time 20 "$name"
+    fi
+    exit 0 ;;
+  live)
+    exec 8>"$root/.upstream-start-stop.lock" 9>"$root/.upstream-explore.lock"
+    flock 8
+    flock -n 9 || { echo 'Exploration is already starting or running.' >&2; exit 1; }
+    rm -f "$root/.upstream-cancel"
+    flock -u 8 ;;
+  build) ;;
   *) echo "Usage: $0 [build|live|stop]" >&2; exit 2 ;;
 esac
-root=${P9_DEPLOY_ROOT:-$HOME/p9-explore}
+check_cancel() {
+  [[ ! -f "$root/.upstream-cancel" ]] || { echo 'Exploration startup cancelled.'; exit 0; }
+}
 deployed=sha256:c21a504e7d5095bc7acf67904a0e1c95a6829be5dd33035f12fff2519964f656
 published=sha256:e23930da3bf9a534b004a933a6e11f4466b1e4718a7e49a1b635a608dd56d18a
 if docker image inspect "$deployed" >/dev/null 2>&1; then base=$deployed; else base=$published; fi
@@ -15,12 +32,12 @@ docker image inspect "$base" >/dev/null || { echo 'Load the existing P9 explorat
 base_tag="p9-upstream-base:${base:7:12}"
 docker tag "$base" "$base_tag"
 # The Docker cache also handles changed source on a subsequent git pull.
+echo 'Preparing the upstream exploration image. The first build compiles TARE and runs an isolated ROS test.' >&2
 image=$(docker build -q --network none --build-arg "BASE_IMAGE=$base_tag" "$here")
-if [[ ${1:-live} == build ]]; then echo "$image"; exit 0; fi
+if [[ "$mode" == build ]]; then echo "$image"; exit 0; fi
+check_cancel
 : "${SAR_ROBOT_IFACE:?Use the competition robot login shell}"
 [[ "$SAR_ROBOT_IFACE" =~ ^[a-zA-Z0-9_.:-]+$ ]]
-exec 9>"$root/.upstream-explore.lock"
-flock -n 9 || { echo 'An exploration session is already starting or running.' >&2; exit 1; }
 if docker ps --format '{{.Names}}' | grep -Ex 'p9-point-plan|p9-explore-live|p9-upstream-explore' ||
    pgrep -f '^/[^ ]*/(pointlio_mapping|pathFollower|tare_planner_node)( |$)' >/dev/null; then
   echo 'Stop the existing navigation session first.' >&2; exit 1
@@ -41,13 +58,15 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
 if ! pgrep -f '^/[^ ]*/realsense2_camera_node( |$)|^/[^ ]*/component_container[^ ]* .*realsense' >/dev/null; then
-  setsid "$root/explore.sh" camera 9>&- >"$run/camera.log" 2>&1 & camera_pid=$!
+  setsid "$root/explore.sh" camera 8>&- 9>&- >"$run/camera.log" 2>&1 & camera_pid=$!
 fi
 "$root/explore.sh" sync-time --seconds 15
 export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp ROS_DOMAIN_ID=0 ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
 unset ROS_LOCALHOST_ONLY ROS_STATIC_PEERS
 export CYCLONEDDS_URI="<CycloneDDS><Domain><General><Interfaces><NetworkInterface name=\"$SAR_ROBOT_IFACE\"/></Interfaces></General></Domain></CycloneDDS>"
 # Narrow mounts: a calibrated deployment read-only and this run writable.
+flock 8
+check_cancel
 container_id=$(docker create --name "$name" --init --network host --ipc host --stop-signal SIGINT \
   -e RMW_IMPLEMENTATION -e ROS_DOMAIN_ID -e ROS_AUTOMATIC_DISCOVERY_RANGE -e CYCLONEDDS_URI \
   -e P9_LIVE_CONFIG="$root/config/live.yaml" -e P9_MAP_OUTPUT=/output/map \
@@ -55,6 +74,7 @@ container_id=$(docker create --name "$name" --init --network host --ipc host --s
   "$image" ros2 launch /opt/p9-upstream/stack.launch.py)
 echo "Starting autonomous indoor exploration. Run directory: $run"
 docker start "$container_id" >/dev/null
+flock -u 8
 docker logs -f "$container_id" & log_pid=$!
 wait "$log_pid" || true
 log_pid=

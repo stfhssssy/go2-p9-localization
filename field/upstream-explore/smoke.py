@@ -31,9 +31,12 @@ def fixture():
     fields = [PointField(name=k, offset=i*4, datatype=PointField.FLOAT32, count=1)
               for i, k in enumerate(('x', 'y', 'z', 'intensity'))]
     cloud = create_cloud(Header(frame_id='camera_init'), fields, points)
-    seen = {'bootstrap_12m': False, 'local_path': False, 'move': False, 'stop_on_invalid_tracking': False}
+    seen = {'bootstrap_12m': False, 'local_path': False, 'tare_planning_cycle': False, 'move': False, 'stop_on_invalid_tracking': False}
     lost = None
     last_move = 0.
+    x = y = yaw = 0.
+    speed = (0., 0., 0.)
+    last_step = time.monotonic()
 
     def goal(msg):
         if math.hypot(msg.point.x - 12., msg.point.y) < .05:
@@ -43,26 +46,45 @@ def fixture():
         if len(msg.poses) > 1:
             seen['local_path'] = True
 
+    def coverage(msg):
+        if len(msg.poses) > 1:
+            seen['tare_planning_cycle'] = True
+
     def sport(msg):
-        nonlocal lost, last_move
+        nonlocal lost, last_move, speed
         now = time.monotonic()
         if msg.header.identity.api_id == 1008:
             seen['move'] = True
             last_move = now
-            if lost is None and seen['bootstrap_12m'] and seen['local_path']:
+            body = json.loads(msg.parameter)
+            speed = (body['x'], body['y'], body['z'])
+            if lost is None and all(seen[k] for k in ('bootstrap_12m', 'local_path', 'tare_planning_cycle')):
                 lost = now
-        elif msg.header.identity.api_id == 1003 and lost and now - max(lost, last_move) > 1.:
-            seen['stop_on_invalid_tracking'] = True
+        elif msg.header.identity.api_id == 1003:
+            speed = (0., 0., 0.)
+            if lost and now - max(lost, last_move) > 1.:
+                seen['stop_on_invalid_tracking'] = True
 
     n.create_subscription(PointStamped, '/way_point', goal, 5)
     n.create_subscription(RosPath, '/path', route, 5)
+    n.create_subscription(RosPath, '/local_path', coverage, 5)
     n.create_subscription(Request, '/test/sport', sport, 10)
 
     def publish():
+        nonlocal x, y, yaw, last_step
+        now = time.monotonic()
+        dt = min(now - last_step, .2)
+        last_step = now
+        vx, vy, omega = speed
+        x += dt * (math.cos(yaw)*vx - math.sin(yaw)*vy)
+        y += dt * (math.sin(yaw)*vx + math.cos(yaw)*vy)
+        yaw += dt * omega
         pose = Odometry()
         pose.header.frame_id = 'camera_init'
         pose.child_frame_id = 'base_link'
-        pose.pose.pose.orientation.w = 1.
+        pose.pose.pose.position.x, pose.pose.pose.position.y = x, y
+        pose.pose.pose.orientation.w = math.cos(yaw/2)
+        pose.pose.pose.orientation.z = math.sin(yaw/2)
         pose.header.stamp = cloud.header.stamp = n.get_clock().now().to_msg()
         odom.publish(pose)
         scan.publish(cloud)
