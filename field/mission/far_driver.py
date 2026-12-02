@@ -51,6 +51,7 @@ class CsvDriver(GuardNode):
             self.publish((0., 0., 0.))
             self.terminal = state
             self.record(state, reason)
+            self.status()
 
     def stop(self, request, response):
         self.finish('stopped', 'Mission stopped')

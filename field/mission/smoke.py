@@ -31,6 +31,7 @@ def fixture():
     cloud = create_cloud(Header(frame_id='camera_init'), fields, points)
     x = y = yaw = 0.
     speed = (0.,0.,0.)
+    drop_tracking = os.environ.get('P9_TEST_SCENARIO') == 'tracking_loss'
     last = start = time.monotonic()
     trace = dict(goals=[], far=False, local=False, move=False, stopped_after_move=False)
     evidence = Path(os.environ['P9_MISSION_OUTPUT'])/'plant.json'
@@ -75,14 +76,14 @@ def fixture():
         pose.header.stamp = cloud.header.stamp = node.get_clock().now().to_msg()
         scan.publish(cloud)
         odom.publish(pose)
-        tracking.publish(Bool(data=True))
+        tracking.publish(Bool(data=not (drop_tracking and trace['move'])))
 
     node.create_timer(.08, publish)
     while time.monotonic()-start < 120:
         rclpy.spin_once(node,timeout_sec=.1)
 
 
-def run():
+def run(scenario):
     from launch import LaunchService
     from launch.actions import ExecuteProcess
     from route import MARKER_START, read_points
@@ -93,10 +94,10 @@ def run():
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
         csv = out/'targets.csv'
-        csv.write_bytes(b'1.75,0.375\r\n2.95,0.375\r\n')
+        csv.write_bytes(b'1.75,0.775\r\n2.95,-0.325\r\n')
         route = out/'route.json'
         route.write_text(json.dumps(dict(marker_start=MARKER_START, points=read_points(csv))))
-        os.environ.update(P9_MISSION_OUTPUT=tmp, P9_ROUTE=str(route), P9_LIVE_CONFIG='/test/live.yaml')
+        os.environ.update(P9_TEST_SCENARIO=scenario, P9_MISSION_OUTPUT=tmp, P9_ROUTE=str(route), P9_LIVE_CONFIG='/test/live.yaml')
         ls = LaunchService()
         ls.include_launch_description(graph.assemble(ExecuteProcess(cmd=[sys.executable,__file__,'fixture'],output='screen')))
         rc = ls.run()
@@ -105,12 +106,21 @@ def run():
             return json.loads(f.read_text()) if f.is_file() else {}
         mission, plant = read('mission.json'), read('plant.json')
         status = read('navigation-status.json')
-        print('Mission result',mission,'Plant evidence',plant, 'Final status', status,flush=True)
+        print(scenario, 'Mission result',mission,'Plant evidence',plant, 'Final status', status,flush=True)
         assert status.get('hardware_control') and status.get('control_contract') == 'p9-csv-far-v1'
-        assert rc == 0 and mission.get('state') == 'completed'
-        assert [p['row'] for p in mission['reached']] == [1,2]
-        assert all(p['distance_m'] <= .4 for p in mission['reached'])
-        assert plant['goals'] == [[1.5,0.],[2.7,0.]] and all(plant.values())
+        assert not status['route_command_ready'] and status['goal'] is None
+        assert all(plant.values())
+        if scenario == 'tracking_loss':
+            assert mission['state'] == 'failed' and mission['active_row'] == 1
+            assert 'localization' in mission['reason'].lower() or 'tracking' in mission['reason'].lower()
+            assert not mission['reached'] and len(plant['goals']) == 1
+        else:
+            assert rc == 0 and mission['state'] == 'completed'
+            assert [p['row'] for p in mission['reached']] == [1,2]
+            assert all(p['distance_m'] <= .4 for p in mission['reached'])
+            assert len(plant['goals']) == 2
+            for sent, expected in zip(plant['goals'], [(1.5,.4), (2.7,-.7)]):
+                assert math.dist(sent,expected) < 1e-6
 
 
 if __name__ == '__main__':
@@ -119,4 +129,7 @@ if __name__ == '__main__':
     else:
         os.environ.update(ROS_DOMAIN_ID='79', RMW_IMPLEMENTATION='rmw_cyclonedds_cpp',
                           CYCLONEDDS_URI='<CycloneDDS><Domain><General><Interfaces><NetworkInterface name="lo"/></Interfaces></General></Domain></CycloneDDS>')
-        run()
+        run('two_goals')
+        # Use a fresh DDS domain so processes from the first graph cannot affect the second.
+        os.environ['ROS_DOMAIN_ID'] = '80'
+        run('tracking_loss')
