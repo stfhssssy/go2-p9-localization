@@ -26,6 +26,9 @@ def xyz(v):return (v.x,v.y,v.z)
 
 
 class GuardNode(Node):
+    hardware_control = False
+    control_contract = 'p9nav-attended-v1'
+
     def __init__(self):
         super().__init__('p9_navigation_guard')
         self.declare_parameter('mode','replay');self.declare_parameter('sim_command_output',False)
@@ -47,7 +50,7 @@ class GuardNode(Node):
         self.vehicle_tf=TransformBroadcaster(self)
         self.output=Path(self.get_parameter('output').value) if self.get_parameter('output').value else None
         self.pub=self.create_publisher(Twist,'/p9/navigation/cmd_vel',10)
-        self.attended_pub=self.create_publisher(String,'/p9/navigation/attended_command',10)
+        self.attended_pub=None if self.hardware_control else self.create_publisher(String,'/p9/navigation/attended_command',10)
         self.sim_pub=self.create_publisher(Twist,'/cmd_vel',10) if bridge else None
         self.goal_pub=self.create_publisher(PointStamped,'/way_point' if self.local_only else '/goal_point',10)
         self.target_marker_pub=self.create_publisher(Marker,'/p9/navigation/target_marker',1)
@@ -121,14 +124,15 @@ class GuardNode(Node):
         self.core.stop();self.publish((0.,0.,0.));response.success=True;response.message='Goal cleared and isolated command stopped';return response
     def publish(self,v):
         m=Twist();m.linear.x,m.linear.y,m.angular.z=v;self.pub.publish(m)
-        self.bridge_command_sequence += 1
-        envelope = dict(control_contract='p9nav-attended-v1', mode=self.bridge_mode,
-                        use_sim_time=bool(self.get_parameter('use_sim_time').value),
-                        node_instance_id=self.bridge_instance_id, goal_id=self.core.goal_gate_ns,
-                        command_sequence=self.bridge_command_sequence,
-                        created_stamp_ns=self.get_clock().now().nanoseconds,
-                        frame_id='base_link', velocity=[v[0], v[1], 0., 0., 0., v[2]])
-        self.attended_pub.publish(String(data=json.dumps(envelope,allow_nan=False)))
+        if self.attended_pub is not None:
+            self.bridge_command_sequence += 1
+            envelope = dict(control_contract='p9nav-attended-v1', mode=self.bridge_mode,
+                            use_sim_time=bool(self.get_parameter('use_sim_time').value),
+                            node_instance_id=self.bridge_instance_id, goal_id=self.core.goal_gate_ns,
+                            command_sequence=self.bridge_command_sequence,
+                            created_stamp_ns=self.get_clock().now().nanoseconds,
+                            frame_id='base_link', velocity=[v[0], v[1], 0., 0., 0., v[2]])
+            self.attended_pub.publish(String(data=json.dumps(envelope,allow_nan=False)))
         if self.sim_pub:self.sim_pub.publish(m)
     def tick(self):
         self.refresh_clock();now=time.monotonic()
@@ -138,6 +142,7 @@ class GuardNode(Node):
     def status(self):
         self.bridge_status_sequence += 1
         data=snapshot(self.core, self.bridge_mode, bool(self.get_parameter('use_sim_time').value), self.bridge_instance_id, self.bridge_status_sequence, self.get_clock().now().nanoseconds, time.monotonic())
+        data.update(hardware_control=self.hardware_control, control_contract=self.control_contract)
         data['sim_command_output']=self.sim_pub is not None
         subscribers=self.goal_pub.get_subscription_count()
         data['goal_subscribers']=subscribers

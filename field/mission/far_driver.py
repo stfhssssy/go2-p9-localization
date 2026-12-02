@@ -15,6 +15,9 @@ from route import map_point
 
 
 class CsvDriver(GuardNode):
+    hardware_control = True
+    control_contract = 'p9-csv-far-v1'
+
     def __init__(self):
         super().__init__()
         self.route = json.loads(Path(os.environ['P9_ROUTE']).read_text())

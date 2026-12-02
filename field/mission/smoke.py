@@ -104,7 +104,9 @@ def run():
             f = out/name
             return json.loads(f.read_text()) if f.is_file() else {}
         mission, plant = read('mission.json'), read('plant.json')
-        print('Mission result',mission,'Plant evidence',plant, 'Final status', read('navigation-status.json'),flush=True)
+        status = read('navigation-status.json')
+        print('Mission result',mission,'Plant evidence',plant, 'Final status', status,flush=True)
+        assert status.get('hardware_control') and status.get('control_contract') == 'p9-csv-far-v1'
         assert rc == 0 and mission.get('state') == 'completed'
         assert [p['row'] for p in mission['reached']] == [1,2]
         assert all(p['distance_m'] <= .4 for p in mission['reached'])
